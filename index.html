@@ -1,0 +1,868 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Block Builder — Voxel Sandbox</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; color: #f7f4df; background: #18262b; }
+    main { width: min(100%, 1050px); margin: auto; padding: 14px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 2px 10px; }
+    h1 { margin: 0; font-size: clamp(1.3rem, 5vw, 2rem); }
+    header span { color: #c6d3bc; font-size: .9rem; }
+    #game { position: relative; overflow: hidden; border: 2px solid #576b58; border-radius: 12px; background: #90cbd5; }
+    canvas { display: block; width: 100%; height: min(66vh, 570px); min-height: 330px; cursor: crosshair; touch-action: none; }
+    .overlay { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 20px; background: #07151b9c; }
+    .overlay[hidden] { display: none; }
+    .card { max-width: 470px; padding: 22px; background: #17272aeF; border: 1px solid #ffffff3b; border-radius: 15px; }
+    .card h2 { margin: 0 0 8px; }
+    .card p { color: #d3ddc9; line-height: 1.5; }
+    button { font: inherit; color: #fff; background: #345b44; border: 1px solid #ffffff45; border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+    button:hover { background: #467a57; }
+    button:focus-visible { outline: 3px solid #ffe27a; outline-offset: 2px; }
+    #start, #resume { color: #1c271c; background: #f2d26f; font-weight: 750; padding: 10px 18px; }
+    #hud { position: absolute; inset: 0; pointer-events: none; }
+    #status { position: absolute; top: 10px; left: 10px; padding: 6px 9px; border-radius: 7px; background: #10211dcc; font-size: .9rem; }
+    #crosshair { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; transform: translate(-50%,-50%); }
+    #crosshair::before, #crosshair::after { content: ""; position: absolute; background: #fff; box-shadow: 0 1px 3px #000; }
+    #crosshair::before { width: 2px; height: 16px; left: 8px; top: 1px; }
+    #crosshair::after { height: 2px; width: 16px; top: 8px; left: 1px; }
+    #toast { position: absolute; top: 48px; left: 50%; transform: translateX(-50%); padding: 6px 10px; background: #10211dcc; border-radius: 7px; text-align: center; }
+    #toast:empty { display: none; }
+    #bottom { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 9px; }
+    #hotbar { display: flex; gap: 5px; flex-wrap: wrap; }
+    .slot { position: relative; min-width: 67px; text-align: center; padding: 7px 8px 17px; background: #17272ae8; }
+    .slot.selected { border: 2px solid #f2d26f; padding: 6px 7px 16px; }
+    .slot small { position: absolute; bottom: 1px; right: 5px; color: #ecddab; }
+    #actions { display: flex; gap: 6px; flex-wrap: wrap; }
+    #craft-panel { margin-top: 10px; padding: 10px; background: #17272a; border-radius: 10px; }
+    #craft-panel h2 { margin: 0 0 7px; font-size: 1rem; }
+    #crafting { display: flex; gap: 6px; flex-wrap: wrap; }
+    #help { margin: 9px 2px 0; color: #bfcec3; font-size: .86rem; line-height: 1.5; }
+    #mobile-controls { display: none; position: absolute; inset: auto 10px 12px; justify-content: space-between; pointer-events: none; }
+    #mobile-controls button { pointer-events: auto; background: #15241dcc; min-width: 48px; min-height: 44px; }
+    #look-controls { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .dpad { display: grid; grid-template-columns: repeat(3, 48px); grid-template-rows: repeat(2, 44px); gap: 3px; }
+    .dpad button:nth-child(1) { grid-column: 2; }
+    .dpad button:nth-child(2) { grid-column: 1; grid-row: 2; }
+    .dpad button:nth-child(3) { grid-column: 2; grid-row: 2; }
+    .dpad button:nth-child(4) { grid-column: 3; grid-row: 2; }
+    .mobile-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; align-self: end; }
+    @media (pointer: coarse), (max-width: 650px) {
+      main { padding: 8px; }
+      canvas { height: 58vh; min-height: 300px; }
+      #mobile-controls { display: flex; }
+      #bottom { padding-bottom: 5px; }
+      .slot { min-width: 55px; font-size: .82rem; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header><h1>🧱 Block Builder</h1><span>Original voxel sandbox</span></header>
+    <section id="game" aria-label="Voxel sandbox game">
+      <canvas id="view" aria-label="Isometric block-building world"></canvas>
+      <div id="hud" aria-hidden="true">
+        <div id="status"></div><div id="toast" role="status" aria-live="polite"></div>
+      </div>
+      <div id="mobile-controls">
+        <div class="dpad">
+          <button data-move="forward" aria-label="Move forward">▲</button>
+          <button data-move="left" aria-label="Move left">◀</button>
+          <button data-move="back" aria-label="Move backward">▼</button>
+          <button data-move="right" aria-label="Move right">▶</button>
+        </div>
+        <div class="mobile-actions">
+          <button id="mobile-mine">⛏ Mine</button>
+          <button id="mobile-place">🧱 Place</button>
+          <button id="mobile-door">🚪 Door</button>
+          <button id="mobile-blast">💥 Blast</button>
+        </div>
+      </div>
+      <div id="welcome" class="overlay">
+        <div class="card">
+          <h2>Explore a little voxel world</h2>
+          <p>Gather materials, craft tools, grow food, care for animals, and build a home. Your world saves in this browser.</p>
+          <button id="start">Start exploring</button>
+        </div>
+      </div>
+      <div id="paused" class="overlay" hidden>
+        <div class="card"><h2>World paused</h2><p>Take a breather. Your world saves in this browser.</p><button id="resume">Back to game</button></div>
+      </div>
+    </section>
+    <section id="bottom">
+      <div id="hotbar" aria-label="Block inventory"></div>
+      <div id="actions">
+        <button id="mine">⛏ Mine</button><button id="place">🧱 Place</button>
+        <button id="use-door">🚪 Use door</button><button id="interact">🤝 Interact</button>
+        <button id="plant">🌱 Plant / harvest</button><button id="eat">🍓 Eat</button>
+        <button id="blast">💥 Blast</button>
+        <button id="new-world">New world</button>
+      </div>
+    </section>
+    <section id="craft-panel">
+      <h2>Crafting</h2>
+      <div id="crafting">
+        <button data-craft="planks">Craft 4 planks <small>(1 wood)</small></button>
+        <button data-craft="door">Craft a door <small>(2 planks)</small></button>
+        <button data-craft="axe">Craft an axe <small>(1 wood + 1 stone)</small></button>
+        <button data-craft="pickaxe">Craft a pickaxe <small>(1 wood + 2 stone)</small></button>
+        <button data-craft="table">Craft a table <small>(2 planks)</small></button>
+        <button data-craft="chest">Craft a chest <small>(3 planks)</small></button>
+        <button data-craft="bomb">Craft 1 blast <small>(2 stone + 1 wood)</small></button>
+      </div>
+    </section>
+    <div id="look-controls" aria-label="Movement controls">
+      <button data-move="forward" aria-label="Move forward">▲ Forward</button>
+      <button data-move="left" aria-label="Move left">◀ Left</button>
+      <button data-move="back" aria-label="Move backward">▼ Back</button>
+      <button data-move="right" aria-label="Move right">▶ Right</button>
+    </div>
+    <p id="help">Click a tile to select it, then use Mine or Place. Move with the arrow buttons or WASD. Your world saves in this browser.</p>
+  </main>
+  <script>
+    (() => {
+      const canvas = document.querySelector("#view");
+      const ctx = canvas.getContext("2d");
+      const status = document.querySelector("#status");
+      const toast = document.querySelector("#toast");
+      const hotbar = document.querySelector("#hotbar");
+      const W = 20, H = 8, D = 20;
+      const palette = {
+        grass: { name: "Grass", color: "#68a84e" },
+        dirt: { name: "Dirt", color: "#8d6040" },
+        stone: { name: "Stone", color: "#92999a" },
+        wood: { name: "Wood", color: "#a66b3d" },
+        planks: { name: "Planks", color: "#c28b4f" },
+        leaves: { name: "Leaves", color: "#367b47" },
+        door: { name: "Door", color: "#d8a85e" },
+        water: { name: "Water", color: "#429bd0" },
+        table: { name: "Table", color: "#9b6c3e" },
+        chest: { name: "Chest", color: "#b47a3f" },
+        farmland: { name: "Farmland", color: "#76503d" }
+      };
+      const hotbarIds = ["grass", "dirt", "stone", "wood", "planks", "door", "table", "chest"];
+      let world = Array.from({ length: W * D }, () => Array(H).fill(null));
+      let inventory = { grass: 12, dirt: 12, stone: 3, wood: 2, planks: 0, leaves: 0, door: 0, water: 0, table: 0, chest: 0, farmland: 0, seeds: 3, berries: 2, wool: 0, eggs: 0, bomb: 0 };
+      let doorsOpen = new Set();
+      let tools = { axe: 0, pickaxe: 0 };
+      let animals = [];
+      let crops = {};
+      let storage = {};
+      let health = 100, hunger = 100, gameTime = 0, hungerClock = 0, worldClock = 0;
+      let player = { x: 10.5, y: 1.35, z: 15.5, angle: -.6, pitch: .28 };
+      let selected = 0;
+      let started = false, paused = false;
+      let keys = new Set();
+      let lastTime = 0;
+      let lastSave = 0;
+      let lastMoveSave = 0;
+      let lastHudUpdate = 0;
+      let toastUntil = 0;
+      let blasts = [];
+      let selectedCell = { x: 10, z: 12 };
+      let selectedAnimal = null;
+      const FOV = Math.PI / 2.8;
+      let tileWidth = 30, tileHeight = 15, originY = 0;
+      const cell = (x, z) => z * W + x;
+      const blockAt = (x, y, z) => x < 0 || z < 0 || x >= W || z >= D || y < 0 || y >= H
+        ? null : world[cell(x, z)][y];
+
+      function put(x, y, z, id) {
+        if (x < 0 || z < 0 || x >= W || z >= D || y < 0 || y >= H) return false;
+        world[cell(x, z)][y] = id;
+        return true;
+      }
+
+      function generateWorld() {
+        world = Array.from({ length: W * D }, () => Array(H).fill(null));
+        for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+          const wave = Math.sin(x * .58) + Math.cos(z * .49) + Math.sin((x + z) * .32);
+          const height = Math.max(1, Math.min(3, 2 + Math.floor(wave * .55)));
+          for (let y = 0; y < height; y++) put(x, y, z, y === height - 1 ? "grass" : y === height - 2 ? "dirt" : "stone");
+        }
+        for (let z = 3; z < 17; z += 5) for (let x = 3; x < 18; x += 5) {
+          if (Math.hypot(x - player.x, z - player.z) < 4) continue;
+          let ground = 0;
+          while (ground + 1 < H && blockAt(x, ground + 1, z)) ground++;
+          for (let y = 1; y <= 3; y++) put(x, ground + y, z, "wood");
+          for (let dz = -2; dz <= 2; dz++) for (let dx = -2; dx <= 2; dx++) {
+            if (Math.abs(dx) + Math.abs(dz) > 3) continue;
+            put(x + dx, ground + 4, z + dz, "leaves");
+          }
+          put(x, ground + 5, z, "leaves");
+        }
+        for (let z = 4; z <= 6; z++) for (let x = 14; x <= 16; x++) put(x, 1, z, "water");
+        animals = [
+          { type: "sheep", x: 12.5, z: 14.5, trust: 0, nextProduct: 0 },
+          { type: "chicken", x: 15.5, z: 14.5, trust: 0, nextProduct: 24 },
+          { type: "rabbit", x: 8.5, z: 5.5, trust: 0, nextProduct: 0 }
+        ];
+        crops = {};
+        storage = {};
+        tools = { axe: 0, pickaxe: 0 };
+        health = 100;
+        hunger = 100;
+        gameTime = 0;
+        hungerClock = 0;
+        worldClock = 0;
+        player.y = groundHeight(Math.floor(player.x), Math.floor(player.z)) + 1.35;
+      }
+
+      function groundHeight(x, z) {
+        for (let y = H - 1; y >= 0; y--) if (blockAt(x, y, z)) return y + 1;
+        return 0;
+      }
+
+      function nearestTreeAngle() {
+        let nearest = null, nearestDistance = Infinity;
+        for (let z = 0; z < D; z++) for (let x = 0; x < W; x++) {
+          if (!world[cell(x, z)].includes("wood")) continue;
+          const dx = x + .5 - player.x, dz = z + .5 - player.z;
+          const distance = Math.hypot(dx, dz);
+          if (distance < nearestDistance) { nearestDistance = distance; nearest = { dx, dz }; }
+        }
+        return nearest ? Math.atan2(nearest.dz, nearest.dx) : player.angle;
+      }
+
+      function save() {
+        try {
+          localStorage.setItem("block-builder-voxel-world", JSON.stringify({
+            version: 5, world, inventory, player, doorsOpen: [...doorsOpen],
+            tools, animals, crops, storage, health, hunger, gameTime
+          }));
+        } catch (error) {
+          console.error("Could not save your world.", error);
+          say("Could not save; browser storage may be full.");
+        }
+      }
+
+      function load() {
+        try {
+          const saved = JSON.parse(localStorage.getItem("block-builder-voxel-world") || "null");
+          if (!saved) { generateWorld(); return; }
+          if (Array.isArray(saved.world) && saved.world.length === W * D
+              && saved.world.every(stack => Array.isArray(stack) && stack.length === H)) world = saved.world;
+          else generateWorld();
+          if (saved.inventory && typeof saved.inventory === "object") {
+            for (const id of Object.keys(inventory)) {
+              const value = saved.inventory[id];
+              if (Number.isInteger(value) && value >= 0 && value <= 999) inventory[id] = value;
+            }
+          }
+          if (saved.tools && Number.isInteger(saved.tools.axe) && Number.isInteger(saved.tools.pickaxe)) {
+            tools = { axe: Math.max(0, saved.tools.axe), pickaxe: Math.max(0, saved.tools.pickaxe) };
+          }
+          if (Array.isArray(saved.animals)) {
+            animals = saved.animals.filter(animal => animal && ["sheep", "chicken", "rabbit"].includes(animal.type)
+              && Number.isFinite(animal.x) && Number.isFinite(animal.z)
+              && animal.x >= 0 && animal.x < W && animal.z >= 0 && animal.z < D)
+              .map(animal => ({ type: animal.type, x: animal.x, z: animal.z,
+                trust: Math.max(0, Math.min(5, Number(animal.trust) || 0)),
+                nextProduct: Math.max(0, Number(animal.nextProduct) || 0) }));
+          }
+          if (saved.crops && typeof saved.crops === "object" && !Array.isArray(saved.crops)) crops = saved.crops;
+          if (saved.storage && typeof saved.storage === "object" && !Array.isArray(saved.storage)) storage = saved.storage;
+          if (Number.isFinite(saved.health)) health = Math.max(0, Math.min(100, saved.health));
+          if (Number.isFinite(saved.hunger)) hunger = Math.max(0, Math.min(100, saved.hunger));
+          if (Number.isFinite(saved.gameTime)) gameTime = Math.max(0, saved.gameTime);
+          if (saved.player && Number.isFinite(saved.player.x) && Number.isFinite(saved.player.z)
+              && saved.player.x >= 1 && saved.player.x < W - 1 && saved.player.z >= 1 && saved.player.z < D - 1) {
+            player = { ...player, ...saved.player };
+          }
+          player.y = groundHeight(Math.floor(player.x), Math.floor(player.z)) + 1.35;
+          player.pitch = Math.max(.28, Math.min(.55, Number.isFinite(player.pitch) ? player.pitch : .28));
+          if (Array.isArray(saved.doorsOpen)) doorsOpen = new Set(saved.doorsOpen.filter(Number.isInteger));
+          if (!animals.length) animals = [{ type: "sheep", x: 12.5, z: 14.5, trust: 0, nextProduct: 0 }];
+          if (saved.version !== 5) {
+            player.angle = nearestTreeAngle();
+            player.pitch = .28;
+            save();
+          }
+        } catch (error) {
+          console.error("Could not load your world.", error);
+          generateWorld();
+          say("Couldn't load the saved world; created a new one.");
+        }
+      }
+
+      function say(text) {
+        toast.textContent = text;
+        toastUntil = performance.now() + 2600;
+      }
+
+      function refreshHud() {
+        refreshStatus();
+        hotbar.replaceChildren();
+        hotbarIds.forEach((id, index) => {
+          const button = document.createElement("button");
+          button.className = `slot${index === selected ? " selected" : ""}`;
+          button.type = "button";
+          button.title = `${index + 1}: ${palette[id].name}`;
+          button.textContent = palette[id].name;
+          const count = document.createElement("small");
+          count.textContent = inventory[id] || 0;
+          button.append(count);
+          button.addEventListener("click", () => { selected = index; refreshHud(); });
+          hotbar.append(button);
+        });
+      }
+
+      function draw() {
+        const ratio = window.devicePixelRatio || 1;
+        const width = canvas.clientWidth, height = canvas.clientHeight;
+        if (!width || !height) return;
+        if (canvas.width !== Math.round(width * ratio) || canvas.height !== Math.round(height * ratio)) {
+          canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+        }
+        ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+        const sky = ctx.createLinearGradient(0, 0, 0, height);
+        sky.addColorStop(0, "#82c5d5"); sky.addColorStop(.58, "#d7e5b7"); sky.addColorStop(.59, "#9ac47a");
+        sky.addColorStop(1, "#6b9f5d");
+        ctx.fillStyle = sky; ctx.fillRect(0, 0, width, height);
+        tileWidth = Math.min(34, width / (W + D) * 1.8);
+        tileHeight = tileWidth * .5;
+        originY = height * .49;
+        for (let depth = 0; depth <= W + D - 2; depth++) {
+          for (let z = 0; z < D; z++) {
+            const x = depth - z;
+            if (x < 0 || x >= W) continue;
+            const column = world[cell(x, z)];
+            for (let y = 0; y < H; y++) {
+              const id = column[y];
+              if (!id) continue;
+              drawVoxel(x, y, z, id);
+            }
+          }
+        }
+        drawCrops();
+        drawAnimals();
+        drawPlayer();
+        drawSelection();
+        drawNightOverlay();
+        drawBlast();
+        const now = performance.now();
+        if (now - lastHudUpdate > 250) {
+          const x = Math.floor(player.x), z = Math.floor(player.z);
+          refreshStatus(x, z);
+          lastHudUpdate = now;
+        }
+        if (toast.textContent && now > toastUntil) toast.textContent = "";
+      }
+
+      function refreshStatus(x = Math.floor(player.x), z = Math.floor(player.z)) {
+        const phase = Math.sin(gameTime / 60 * Math.PI * 2);
+        const timeLabel = phase > .35 ? "Day" : phase < -.35 ? "Night" : "Dawn / dusk";
+        status.textContent = `❤️ ${Math.ceil(health)}  🍗 ${Math.ceil(hunger)}  🌱 ${inventory.seeds}  🍓 ${inventory.berries}  🥚 ${inventory.eggs}  ·  Axe ${tools.axe}  Pick ${tools.pickaxe}  ·  ${timeLabel}  ·  ${x},${z}`;
+      }
+
+      function project(x, y, z) {
+        return {
+          x: canvas.clientWidth / 2 + (x - z) * tileWidth / 2,
+          y: originY + (x + z - (W + D) / 2) * tileHeight / 2 - y * tileHeight
+        };
+      }
+
+      function diamond(center, width, height) {
+        return [
+          { x: center.x, y: center.y - height / 2 },
+          { x: center.x + width / 2, y: center.y },
+          { x: center.x, y: center.y + height / 2 },
+          { x: center.x - width / 2, y: center.y }
+        ];
+      }
+
+      function polygon(points, color, stroke = "#263b3260") {
+        ctx.beginPath();
+        ctx.moveTo(points[0].x, points[0].y);
+        for (let index = 1; index < points.length; index++) ctx.lineTo(points[index].x, points[index].y);
+        ctx.closePath();
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = Math.max(1, tileWidth / 30);
+        ctx.stroke();
+      }
+
+      function drawVoxel(x, y, z, id) {
+        const block = palette[id] || palette.grass;
+        const top = diamond(project(x + .5, y + 1, z + .5), tileWidth, tileHeight);
+        const bottom = top.map(point => ({ x: point.x, y: point.y + tileHeight }));
+        const leftFace = [top[3], top[2], bottom[2], bottom[3]];
+        const rightFace = [top[1], top[2], bottom[2], bottom[1]];
+        const fill = id === "door" && doorsOpen.has(cell(x, z)) ? "#b89462" : block.color;
+        polygon(leftFace, darken(fill, .68));
+        polygon(rightFace, darken(fill, .82));
+        polygon(top, fill, "#263b3270");
+        if (id === "door") {
+          const center = project(x + .5, y + .5, z + .5);
+          ctx.fillStyle = "#f4df9a";
+          ctx.beginPath(); ctx.arc(center.x, center.y, Math.max(1.5, tileWidth * .05), 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      function drawPlayer() {
+        const x = player.x, z = player.z;
+        const floorY = groundHeight(Math.floor(x), Math.floor(z));
+        const foot = project(x, floorY, z);
+        ctx.fillStyle = "#00000035";
+        ctx.beginPath(); ctx.ellipse(foot.x, foot.y, tileWidth * .25, tileHeight * .2, 0, 0, Math.PI * 2); ctx.fill();
+        const scale = tileWidth / 30;
+        ctx.fillStyle = "#375c72";
+        ctx.fillRect(foot.x - 6 * scale, foot.y - 24 * scale, 12 * scale, 15 * scale);
+        ctx.fillStyle = "#e7b77e";
+        ctx.fillRect(foot.x - 4 * scale, foot.y - 32 * scale, 8 * scale, 8 * scale);
+        ctx.fillStyle = "#29343a";
+        ctx.fillRect(foot.x - 2 * scale, foot.y - 29 * scale, 1.5 * scale, 1.5 * scale);
+        ctx.fillRect(foot.x + 1 * scale, foot.y - 29 * scale, 1.5 * scale, 1.5 * scale);
+      }
+
+      function drawSelection() {
+        if (!selectedCell) return;
+        const { x, z } = selectedCell;
+        const top = groundHeight(x, z);
+        polygon(diamond(project(x + .5, top, z + .5), tileWidth, tileHeight), "#ffe27a38", "#fff1a8");
+      }
+
+      function drawCrops() {
+        for (const [key, plantedAt] of Object.entries(crops)) {
+          const index = Number(key);
+          if (!Number.isInteger(index) || index < 0 || index >= W * D) continue;
+          const x = index % W, z = Math.floor(index / W);
+          const center = project(x + .5, groundHeight(x, z) + .05, z + .5);
+          const age = Math.max(0, gameTime - plantedAt);
+          const height = Math.min(20, 5 + age * .45) * tileWidth / 30;
+          ctx.strokeStyle = "#2f7e3f"; ctx.lineWidth = Math.max(2, tileWidth / 7);
+          ctx.beginPath(); ctx.moveTo(center.x, center.y); ctx.lineTo(center.x, center.y - height); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(center.x, center.y - height * .45); ctx.lineTo(center.x - 6, center.y - height * .7); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(center.x, center.y - height * .6); ctx.lineTo(center.x + 7, center.y - height * .82); ctx.stroke();
+          if (age >= 25) {
+            ctx.fillStyle = "#c84937";
+            ctx.beginPath(); ctx.arc(center.x + 3, center.y - height, Math.max(3, tileWidth / 8), 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+
+      function drawAnimals() {
+        for (const animal of animals) {
+          const ground = project(animal.x, groundHeight(Math.floor(animal.x), Math.floor(animal.z)), animal.z);
+          const scale = tileWidth / 30;
+          const bodyColor = animal.type === "sheep" ? "#f0eee3" : animal.type === "chicken" ? "#fff6dc" : "#b77e53";
+          ctx.fillStyle = "#00000030";
+          ctx.beginPath(); ctx.ellipse(ground.x, ground.y, 8 * scale, 4 * scale, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = bodyColor;
+          ctx.fillRect(ground.x - 7 * scale, ground.y - 13 * scale, 14 * scale, 9 * scale);
+          ctx.fillRect(ground.x + 3 * scale, ground.y - 16 * scale, 6 * scale, 8 * scale);
+          ctx.fillStyle = animal.type === "chicken" ? "#e45b43" : "#413832";
+          ctx.fillRect(ground.x + 6 * scale, ground.y - 14 * scale, 2 * scale, 2 * scale);
+          ctx.fillStyle = "#5b4737";
+          for (const legX of [-5, 3]) ctx.fillRect(ground.x + legX * scale, ground.y - 5 * scale, 2 * scale, 5 * scale);
+        }
+      }
+
+      function drawNightOverlay() {
+        const night = Math.max(0, -Math.sin(gameTime / 60 * Math.PI * 2));
+        if (night < .02) return;
+        ctx.fillStyle = `rgba(15, 23, 55, ${night * .42})`;
+        ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+      }
+
+      function cellAtPoint(point) {
+        for (let depth = W + D - 2; depth >= 0; depth--) {
+          for (let z = D - 1; z >= 0; z--) {
+            const x = depth - z;
+            if (x < 0 || x >= W) continue;
+            const top = groundHeight(x, z);
+            const vertices = diamond(project(x + .5, top, z + .5), tileWidth, tileHeight);
+            if (pointInPolygon(point, vertices)) return { x, z };
+          }
+        }
+        return null;
+      }
+
+      function pointInPolygon(point, points) {
+        let inside = false;
+        for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+          const a = points[i], b = points[j];
+          if ((a.y > point.y) !== (b.y > point.y)
+              && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        return inside;
+      }
+
+      function darken(hex, factor) {
+        const value = Number.parseInt(hex.slice(1), 16);
+        return `rgb(${Math.floor((value >> 16) * factor)} ${Math.floor(((value >> 8) & 255) * factor)} ${Math.floor((value & 255) * factor)})`;
+      }
+
+      function drawBlast() {
+        const now = performance.now();
+        blasts = blasts.filter(blast => now - blast.time < 600);
+        for (const blast of blasts) {
+          const progress = (now - blast.time) / 600;
+          const radius = 20 + progress * canvas.clientWidth * .4;
+          const gradient = ctx.createRadialGradient(canvas.clientWidth / 2, canvas.clientHeight / 2, 2, canvas.clientWidth / 2, canvas.clientHeight / 2, radius);
+          gradient.addColorStop(0, "#fff9bd"); gradient.addColorStop(.4, "#ffa33d"); gradient.addColorStop(1, "#e9482280");
+          ctx.globalAlpha = 1 - progress; ctx.fillStyle = gradient;
+          ctx.fillRect(0, 0, canvas.clientWidth, canvas.clientHeight); ctx.globalAlpha = 1;
+        }
+      }
+
+      function targetBlock() {
+        if (!selectedCell) return null;
+        const { x, z } = selectedCell;
+        for (let y = H - 1; y >= 0; y--) {
+          const id = blockAt(x, y, z);
+          if (id) return { x, y, z, id };
+        }
+        return null;
+      }
+
+      function mine() {
+        const target = targetBlock();
+        if (!target) { say("No block in reach."); return; }
+        if (target.id === "water") { say("You can't collect water yet."); return; }
+        if (target.id === "wood" && tools.axe <= 0) { say("Craft an axe before chopping wood."); return; }
+        if (target.id === "stone" && tools.pickaxe <= 0) { say("Craft a pickaxe before mining stone."); return; }
+        put(target.x, target.y, target.z, null);
+        inventory[target.id] = (inventory[target.id] || 0) + 1;
+        if (target.id === "wood") tools.axe--;
+        if (target.id === "stone") tools.pickaxe--;
+        if (target.id === "grass" && Math.random() < .35) inventory.seeds++;
+        if (target.id === "leaves" && Math.random() < .2) inventory.berries++;
+        if (target.id === "door") doorsOpen.delete(cell(target.x, target.z));
+        save(); refreshHud(); draw();
+        say(`${target.id === "wood" && tools.axe === 0 ? "Your axe broke. " : ""}${target.id === "stone" && tools.pickaxe === 0 ? "Your pickaxe broke. " : ""}Collected ${palette[target.id]?.name || target.id}.`);
+      }
+
+      function place() {
+        const target = targetBlock();
+        if (!target) { say("Click a tile in the world first."); return; }
+        const id = hotbarIds[selected];
+        if (!inventory[id]) { say(`No ${palette[id].name} blocks. Mine some first.`); return; }
+        const x = target.x, z = target.z;
+        if (Math.hypot(x + .5 - player.x, z + .5 - player.z) < .7) { say("You can't place a block inside yourself."); return; }
+        let y = groundHeight(x, z);
+        while (y < H && blockAt(x, y, z)) y++;
+        if (!put(x, y, z, id)) { say("There's no room to build there."); return; }
+        inventory[id]--; save(); refreshHud(); draw(); say(`${palette[id].name} placed.`);
+      }
+
+      function toggleDoor() {
+        const target = targetBlock();
+        if (!target || !world[cell(target.x, target.z)].includes("door")) { say("Select a door block first."); return; }
+        const index = cell(target.x, target.z);
+        if (doorsOpen.has(index)) { doorsOpen.delete(index); say("Door closed."); }
+        else { doorsOpen.add(index); say("Door opened."); }
+        save(); draw();
+      }
+
+      function interact() {
+        const target = targetBlock();
+        const animal = selectedAnimal && animals.includes(selectedAnimal) ? selectedAnimal : null;
+        if (animal && Math.hypot(animal.x - player.x, animal.z - player.z) < 4) {
+          if (inventory.berries < 1) { say("Find berries to feed the animals."); return; }
+          inventory.berries--;
+          animal.trust = Math.min(5, animal.trust + 1);
+          if (animal.type === "sheep" && animal.nextProduct < gameTime) animal.nextProduct = gameTime + 18;
+          if (animal.type === "rabbit" && animal.nextProduct < gameTime) animal.nextProduct = gameTime + 14;
+          save(); refreshHud(); draw(); say(`You fed the ${animal.type}. It is getting used to you.`);
+          return;
+        }
+        selectedAnimal = null;
+        if (target?.id === "door") { toggleDoor(); return; }
+        if (target?.id === "table") { say("A sturdy table. Crafting recipes are below the world."); return; }
+        if (target?.id === "chest") {
+          const key = String(cell(target.x, target.z));
+          const contents = storage[key] || (storage[key] = {});
+          const held = hotbarIds[selected];
+          if (inventory[held] > 0) {
+            inventory[held]--;
+            contents[held] = (contents[held] || 0) + 1;
+            say(`Stored 1 ${palette[held].name} in the chest.`);
+          } else {
+            const item = Object.keys(contents).find(id => contents[id] > 0);
+            if (!item) { say("The chest is empty."); return; }
+            contents[item]--;
+            inventory[item] = (inventory[item] || 0) + 1;
+            say(`Took 1 ${palette[item]?.name || item} from the chest.`);
+          }
+          save(); refreshHud(); draw();
+          return;
+        }
+        say("Select a nearby animal, door, table, or chest to interact.");
+      }
+
+      function plantOrHarvest() {
+        const target = targetBlock();
+        if (!target) return;
+        const key = String(cell(target.x, target.z));
+        if (Object.hasOwn(crops, key)) {
+          if (gameTime - crops[key] < 25) { say("Your crop is still growing. Give it some daylight."); return; }
+          delete crops[key];
+          inventory.berries += 3;
+          inventory.seeds += 1;
+          save(); refreshHud(); draw(); say("Harvested 3 berries and saved a seed.");
+          return;
+        }
+        if (target.id !== "grass" && target.id !== "dirt" && target.id !== "farmland") {
+          say("Plant crops on grass or dirt.");
+          return;
+        }
+        if (inventory.seeds < 1) { say("No seeds. Try harvesting grass for seeds."); return; }
+        inventory.seeds--;
+        crops[key] = gameTime;
+        save(); refreshHud(); draw(); say("Seed planted. It needs time to grow.");
+      }
+
+      function eatFood() {
+        if (inventory.berries > 0) {
+          inventory.berries--;
+          hunger = Math.min(100, hunger + 30);
+          health = Math.min(100, health + 5);
+          say("You ate berries. Hunger restored.");
+        } else if (inventory.eggs > 0) {
+          inventory.eggs--;
+          hunger = Math.min(100, hunger + 22);
+          health = Math.min(100, health + 3);
+          say("You ate an egg. Hunger restored.");
+        } else {
+          say("No food. Harvest berries or wait for a chicken egg.");
+          return;
+        }
+        save(); refreshHud();
+      }
+
+      function explode() {
+        if (!inventory.bomb) { say("Craft a blast first: 2 stone + 1 wood."); return; }
+        const target = selectedCell;
+        if (!target) { say("Select a tile to blast."); return; }
+        let destroyed = 0;
+        for (let z = Math.max(0, target.z - 2); z <= Math.min(D - 1, target.z + 2); z++) {
+          for (let x = Math.max(0, target.x - 2); x <= Math.min(W - 1, target.x + 2); x++) {
+            if (Math.hypot(x - target.x, z - target.z) > 2.2) continue;
+            for (let y = 1; y < H; y++) {
+              const id = blockAt(x, y, z);
+              if (id) { put(x, y, z, null); destroyed++; }
+            }
+            doorsOpen.delete(cell(x, z));
+          }
+        }
+        inventory.bomb--; blasts.push({ time: performance.now() });
+        save(); refreshHud(); draw(); say(`Boom! ${destroyed} blocks cleared.`);
+      }
+
+      function craft(kind) {
+        const costs = {
+          planks: { wood: 1 }, door: { planks: 2 },
+          axe: { wood: 1, stone: 1 }, pickaxe: { wood: 1, stone: 2 },
+          table: { planks: 2 }, chest: { planks: 3 }, bomb: { stone: 2, wood: 1 }
+        };
+        const outputs = { planks: ["planks", 4], door: ["door", 1], table: ["table", 1], chest: ["chest", 1], bomb: ["bomb", 1] };
+        const cost = costs[kind];
+        if ((kind === "axe" && tools.axe > 0) || (kind === "pickaxe" && tools.pickaxe > 0)) {
+          say(`You already have a usable ${kind}.`);
+          return;
+        }
+        for (const [id, amount] of Object.entries(cost)) {
+          if ((inventory[id] || 0) < amount) { say(`Need ${amount} ${palette[id].name.toLowerCase()} to craft that.`); return; }
+        }
+        for (const [id, amount] of Object.entries(cost)) inventory[id] -= amount;
+        if (kind === "axe") tools.axe = 20;
+        else if (kind === "pickaxe") tools.pickaxe = 20;
+        else inventory[outputs[kind][0]] += outputs[kind][1];
+        if (kind === "planks") selected = hotbarIds.indexOf("planks");
+        if (kind === "door") selected = hotbarIds.indexOf("door");
+        save(); refreshHud(); draw();
+        say(outputs[kind]
+          ? `Crafted ${outputs[kind][1]} ${kind}.`
+          : `Crafted a ${kind} with 20 uses.`);
+      }
+
+      function move(dt) {
+        if (!started || paused) return;
+        const speed = 3.2 * dt;
+        let forward = Number(keys.has("w") || keys.has("arrowup")) - Number(keys.has("s") || keys.has("arrowdown"));
+        let strafe = Number(keys.has("d")) - Number(keys.has("a"));
+        if (!forward && !strafe) return;
+        const length = Math.hypot(forward, strafe) || 1;
+        forward /= length; strafe /= length;
+        const vx = strafe * speed;
+        const vz = -forward * speed;
+        const canMove = (x, z) => {
+          const bx = Math.floor(x), bz = Math.floor(z);
+          if (bx < 0 || bz < 0 || bx >= W || bz >= D) return false;
+          const currentGround = groundHeight(Math.floor(player.x), Math.floor(player.z));
+          const nextGround = groundHeight(bx, bz);
+          if (Math.abs(nextGround - currentGround) > 1) return false;
+          for (let y = 1; y <= 2; y++) {
+            const block = blockAt(bx, nextGround + y - 1, bz);
+            if (block && !(block === "door" && doorsOpen.has(cell(bx, bz)))) return false;
+          }
+          return true;
+        };
+        const oldX = player.x, oldZ = player.z;
+        if (canMove(player.x + vx, player.z)) player.x += vx;
+        if (canMove(player.x, player.z + vz)) player.z += vz;
+        if (player.x !== oldX || player.z !== oldZ) {
+          player.y = groundHeight(Math.floor(player.x), Math.floor(player.z)) + 1.35;
+          if (performance.now() - lastMoveSave > 700) { save(); lastMoveSave = performance.now(); }
+        }
+      }
+
+      function updateWorld(dt) {
+        if (!started || paused) return;
+        gameTime += dt;
+        hungerClock += dt;
+        if (hungerClock >= 18) {
+          hungerClock -= 18;
+          hunger = Math.max(0, hunger - 1);
+        }
+        if (hunger === 0) health = Math.max(0, health - dt * 2);
+        else if (hunger > 80) health = Math.min(100, health + dt * .18);
+
+        if (health <= 0) {
+          health = 55;
+          hunger = 40;
+          player.x = 10.5; player.z = 15.5;
+          player.y = groundHeight(10, 15) + 1.35;
+          say("You fainted from hunger and woke up back at camp.");
+        }
+
+        if (gameTime - worldClock >= 2.5) {
+          worldClock = gameTime;
+          for (const animal of animals) {
+            if (animal.type === "chicken" && gameTime >= animal.nextProduct) {
+              inventory.eggs++;
+              animal.nextProduct = gameTime + 40;
+              say("A chicken laid an egg. Check your supplies.");
+            } else if (animal.type === "sheep" && animal.trust > 0 && gameTime >= animal.nextProduct) {
+              inventory.wool++;
+              animal.trust--;
+              animal.nextProduct = gameTime + 35;
+              say("Your fed sheep grew wool.");
+            } else if (animal.type === "rabbit" && animal.trust > 0 && gameTime >= animal.nextProduct) {
+              inventory.berries++;
+              animal.trust--;
+              animal.nextProduct = gameTime + 30;
+              say("The rabbit found some berries.");
+            }
+
+            if (Math.random() > .55) continue;
+            const dx = Math.floor(Math.random() * 3) - 1;
+            const dz = Math.floor(Math.random() * 3) - 1;
+            const x = Math.floor(animal.x) + dx, z = Math.floor(animal.z) + dz;
+            if (x < 1 || z < 1 || x >= W - 1 || z >= D - 1) continue;
+            const floor = groundHeight(x, z);
+            if (blockAt(x, floor, z) || blockAt(x, floor + 1, z)) continue;
+            animal.x = x + .5;
+            animal.z = z + .5;
+          }
+        }
+        if (gameTime - lastSave > 8) {
+          lastSave = gameTime;
+          save();
+          refreshHud();
+        }
+      }
+
+      function loop(time) {
+        const dt = Math.min(.05, (time - (lastTime || time)) / 1000);
+        lastTime = time;
+        updateWorld(dt);
+        move(dt);
+        draw();
+        requestAnimationFrame(loop);
+      }
+
+      function startGame() {
+        started = true; paused = false;
+        document.querySelector("#welcome").hidden = true;
+        document.querySelector("#paused").hidden = true;
+        canvas.focus();
+        say("Look around and explore!");
+      }
+
+      function pauseGame() {
+        if (!started || paused) return;
+        paused = true;
+        document.querySelector("#paused").hidden = false;
+        keys.clear();
+      }
+
+      document.querySelector("#start").addEventListener("click", startGame);
+      document.querySelector("#resume").addEventListener("click", () => { paused = false; document.querySelector("#paused").hidden = true; });
+      document.querySelector("#mine").addEventListener("click", mine);
+      document.querySelector("#place").addEventListener("click", place);
+      document.querySelector("#use-door").addEventListener("click", toggleDoor);
+      document.querySelector("#interact").addEventListener("click", interact);
+      document.querySelector("#plant").addEventListener("click", plantOrHarvest);
+      document.querySelector("#eat").addEventListener("click", eatFood);
+      document.querySelector("#blast").addEventListener("click", explode);
+      document.querySelector("#mobile-mine").addEventListener("click", mine);
+      document.querySelector("#mobile-place").addEventListener("click", place);
+      document.querySelector("#mobile-door").addEventListener("click", toggleDoor);
+      document.querySelector("#mobile-blast").addEventListener("click", explode);
+      document.querySelector("#new-world").addEventListener("click", () => {
+        if (!confirm("Start a new world? This clears your saved blocks and inventory.")) return;
+        localStorage.removeItem("block-builder-voxel-world");
+        inventory = { grass: 12, dirt: 12, stone: 3, wood: 2, planks: 0, leaves: 0, door: 0, water: 0, table: 0, chest: 0, farmland: 0, seeds: 3, berries: 2, wool: 0, eggs: 0, bomb: 0 };
+        doorsOpen.clear(); player = { x: 10.5, y: 1.35, z: 15.5, angle: -.6, pitch: .28 };
+        selectedCell = { x: 10, z: 12 }; selectedAnimal = null;
+        generateWorld(); save(); refreshHud(); draw(); say("A new world is ready.");
+      });
+      document.querySelectorAll("[data-craft]").forEach(button => button.addEventListener("click", () => craft(button.dataset.craft)));
+      document.querySelectorAll("[data-move]").forEach(button => {
+        const moveKey = { forward: "w", back: "s", left: "a", right: "d" }[button.dataset.move];
+        button.addEventListener("pointerdown", event => { event.preventDefault(); keys.add(moveKey); button.setPointerCapture(event.pointerId); });
+        for (const eventName of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(eventName, () => keys.delete(moveKey));
+      });
+      canvas.addEventListener("click", event => {
+        if (!started || paused) return;
+        const rect = canvas.getBoundingClientRect();
+        const target = cellAtPoint({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+        if (!target) { say("Click one of the block tiles."); return; }
+        selectedCell = target;
+        selectedAnimal = animals.find(animal =>
+          Math.floor(animal.x) === target.x && Math.floor(animal.z) === target.z) || null;
+        if (selectedAnimal) { draw(); say(`Selected ${selectedAnimal.type}. Use Interact to feed it.`); return; }
+        mine();
+      });
+      canvas.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        const rect = canvas.getBoundingClientRect();
+        const target = cellAtPoint({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+        if (target) selectedCell = target;
+        place();
+      });
+      canvas.addEventListener("pointermove", event => {
+        if (!started || paused) return;
+        const rect = canvas.getBoundingClientRect();
+        const target = cellAtPoint({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+        if (target) { selectedCell = target; draw(); }
+      });
+
+      window.addEventListener("keydown", event => {
+        const key = event.key.toLowerCase();
+        if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+          event.preventDefault(); keys.add(key);
+        }
+        if (/^[1-8]$/.test(key)) { selected = Number(key) - 1; refreshHud(); }
+        if (key === "e") toggleDoor();
+        if (key === "f") explode();
+        if (key === "escape" && started && !paused && document.pointerLockElement !== canvas) pauseGame();
+        if (key === " ") { event.preventDefault(); mine(); }
+      });
+      window.addEventListener("keyup", event => keys.delete(event.key.toLowerCase()));
+      window.addEventListener("blur", () => keys.clear());
+      window.addEventListener("pagehide", save);
+      window.addEventListener("resize", draw);
+      load();
+      refreshHud();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
